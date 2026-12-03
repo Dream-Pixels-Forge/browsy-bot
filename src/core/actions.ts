@@ -87,7 +87,7 @@ export async function click(
   const script = `
     (() => {
       const el = document.querySelector(${quoteJs(selector)});
-      if (!el) { JSON.stringify({ clicked: false, error: 'selector not found' }); }
+      if (!el) { return JSON.stringify({ clicked: false, error: 'selector not found' }); }
       el.focus?.();
       el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
       el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
@@ -189,7 +189,7 @@ export async function fill(
   const script = `
     (() => {
       const el = document.querySelector(${quoteJs(selector)});
-      if (!el) { JSON.stringify({ filled: false, error: 'selector not found' }); }
+      if (!el) { return JSON.stringify({ filled: false, error: 'selector not found' }); }
       el.focus?.();
       el.value = ${quoteJs(value)};
       el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -364,7 +364,8 @@ export { setDownloadBehavior, listDownloads } from './download.js';
 export { waitForNetworkIdle } from './idle.js';
 export { getAccessibilityTree } from './a11y.js';
 export { captureBaseline, compareScreenshot } from './visual.js';
-export { setRequestInterception, getPausedRequests } from './intercept.js';
+export { setRequestInterception, getPausedRequests, clearPausedRequests } from './intercept.js';
+export type { InterceptRule } from './intercept.js';
 export { enableStealth } from './stealth.js';
 export { recordSession, replaySession } from './record.js';
 export { trackNewTabs, switchToTab } from './tabs.js';

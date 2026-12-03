@@ -184,6 +184,14 @@ export class CDPConnection {
     this.eventListeners.get(event)!.push(callback);
   }
 
+  /** Remove a previously registered event listener (see `on`). */
+  off(event: string, callback: (data: any) => void): void {
+    const listeners = this.eventListeners.get(event);
+    if (!listeners) return;
+    const idx = listeners.indexOf(callback);
+    if (idx !== -1) listeners.splice(idx, 1);
+  }
+
   private rejectAllPending(error: Error): void {
     for (const [, pending] of this.pendingRequests) {
       pending.reject(error);

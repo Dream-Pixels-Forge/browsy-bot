@@ -31,6 +31,7 @@ import {
   compareScreenshot,
   setRequestInterception,
   getPausedRequests,
+  clearPausedRequests,
   enableStealth,
   recordSession,
   replaySession,
@@ -433,7 +434,10 @@ export function createBrowsyServer(): McpServer {
         await setRequestInterception(session, args.rules as InterceptRule[]);
         const blocked = args.rules.filter((r) => r.action === "block").length;
         const mocked = args.rules.filter((r) => r.action === "mock").length;
-        return { ok: true, rules: args.rules.length, blocked, mocked };
+        // Requests already paused by a previous interceptor on this session
+        // (the log resets when rules are reconfigured).
+        const previouslyPaused = getPausedRequests(session);
+        return { ok: true, rules: args.rules.length, blocked, mocked, previouslyPaused };
       }),
   );
 

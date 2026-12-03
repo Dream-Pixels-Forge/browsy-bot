@@ -59,26 +59,64 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Configure request interception rules on the session. */
+interface InterceptorState {
+  conn: Conn;
+  handler: (msg: any) => void;
+  paused: PausedRequest[];
+}
+
+/** Sessions with an active interceptor, so get/clear don't need to re-resolve the page. */
+const activeBySession = new WeakMap<Session, Conn>();
+
+/** Active interceptors per connection — one per conn; re-configuring replaces it. */
+const interceptors = new WeakMap<Conn, InterceptorState>();
+
+/**
+ * Configure request interception rules on the session.
+ *
+ * Calling this again on the same session replaces the previous rules and
+ * removes the old `Fetch.requestPaused` listener, so listeners never stack
+ * up across repeated calls. Pass an empty array to disable interception.
+ */
 export async function setRequestInterception(
   session: Session,
   rules: InterceptRule[]
 ): Promise<void> {
   const conn = await session.page();
+
+  // Replace any previously registered interceptor for this connection.
+  const prev = interceptors.get(conn);
+  if (prev) {
+    if (typeof (conn as any).off === 'function') {
+      (conn as any).off('Fetch.requestPaused', prev.handler);
+    }
+    interceptors.delete(conn);
+  }
+
   await conn.send('Network.enable');
-  await conn.send('Fetch.enable');
 
   const blockPatterns = rules.filter((r) => r.action === 'block').map((r) => r.urlPattern);
   if (blockPatterns.length > 0) {
     await conn.send('Network.setBlockedURLs', { urls: blockPatterns });
   }
 
-  conn.on('Fetch.requestPaused', (msg: any) => {
+  if (rules.length === 0) {
+    await conn.send('Network.setBlockedURLs', { urls: [] });
+    await conn.send('Fetch.disable');
+    return;
+  }
+
+  await conn.send('Fetch.enable');
+
+  const paused: PausedRequest[] = [];
+  pausedByConn.set(conn, paused);
+
+  const handler = (msg: any) => {
     const p = msg.params ?? {};
     const requestId = String(p.requestId ?? '');
     const url = String(p.url ?? '');
     const method = String(p.method ?? '');
-    pausedOf(conn).push({ requestId, url, method });
+    paused.push({ requestId, url, method });
 
     // Try to match a mock rule
     const rule = rules.find((r) => r.action === 'mock' && patternMatches(url, r.urlPattern));
@@ -97,12 +135,46 @@ export async function setRequestInterception(
         body: bodyBase64,
         headers: Object.entries(headers).map(([name, value]) => ({ name, value })),
       });
+    } else {
+      // Fetch.enable pauses *every* request; anything we don't mock must be
+      // continued or the page would hang forever.
+      void conn.send('Fetch.continueRequest', { requestId }).catch(() => {});
     }
-  });
+  };
+
+  conn.on('Fetch.requestPaused', handler);
+  interceptors.set(conn, { conn, handler, paused });
+  activeBySession.set(session, conn);
 }
 
-/** Returns paused requests seen so far on this connection (best-effort). */
+/** Resolve the connection with an active interceptor for this session. */
+function interceptorConn(session: Session): Conn | undefined {
+  return activeBySession.get(session);
+}
+
+/**
+ * Returns the requests paused by the active interceptor on this session
+ * (best-effort): empty until `setRequestInterception` has been called and at
+ * least one request has been intercepted; reset whenever rules are
+ * reconfigured.
+ */
 export function getPausedRequests(session: Session): PausedRequest[] {
-  // Best-effort: sessions don't expose the cached connection publicly.
-  return [];
+  const conn = interceptorConn(session);
+  if (!conn) return [];
+  return [...pausedOf(conn)];
+}
+
+/**
+ * Clear the paused-request log for the session's active interceptor.
+ * Returns the number of entries cleared. No-op (0) when interception has
+ * never been configured on this session.
+ */
+export function clearPausedRequests(session: Session): number {
+  const conn = interceptorConn(session);
+  if (!conn) return 0;
+  const list = pausedByConn.get(conn);
+  if (!list) return 0;
+  const n = list.length;
+  list.length = 0;
+  return n;
 }
